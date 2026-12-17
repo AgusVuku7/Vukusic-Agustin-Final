@@ -26,4 +26,4 @@ Entorno de prueba: emulador Pixel API 37, build Debug con JDK 21, escenarios cam
 
 ## Qué quedó sin verificar
 - Build Release (minificado): compila, pero no se ejecutó en el emulador.
-- GET público HTTPS de operador no se probó con red real; se usó la ruta del mock.
+- Operador: probado en el emulador con `operator_mock` (origen "Mock local") y con `PUBLIC` (HTTPS real, "Leanne Graham"); no se probó sin red.
