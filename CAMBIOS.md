@@ -25,7 +25,6 @@ Entorno de prueba: emulador `Medium_Phone_API_37.0`, build Debug con JDK 21, esc
 - **Verificado:** doble toque → un solo POST; robot con 15% o `WORKING` o telemetría de 43 s → bloqueado con su motivo; R02 con 20% → habilitado; rotar durante el POST → un solo POST y el resultado sigue visible.
 - **Decisión declarada:** un resultado desconocido no bloquea una solicitud nueva (la consigna solo prohíbe el reenvío automático).
 
-- **Búsqueda:** el texto del campo se mantiene en estado local síncrono (`rememberSaveable`) y se envía al ViewModel; hacerlo pasar por `SavedStateHandle`→`combine` duplicaba el primer carácter al tipear.
 
 ## Qué quedó sin verificar
 - Build Release (minificado): compila, pero no se ejecutó en el emulador.
