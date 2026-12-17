@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -15,6 +16,10 @@ import ar.edu.dai.robotmonitor.domain.RequestState
 @Composable
 fun RobotScreen(viewModel: RobotViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // El texto del campo se mantiene en estado local síncrono (el IME no tolera un ida y vuelta asíncrono);
+    // el ViewModel recibe cada cambio y es quien filtra. rememberSaveable lo restaura tras rotación y muerte del proceso.
+    var query by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(Unit) { viewModel.setSearch(query) } // re-sincroniza el ViewModel con el texto restaurado
 
     Scaffold { innerPadding ->
         LazyColumn(
@@ -38,7 +43,7 @@ fun RobotScreen(viewModel: RobotViewModel) {
                 }
             }
             item {
-                OutlinedTextField(value = state.search, onValueChange = { viewModel.setSearch(it) },
+                OutlinedTextField(value = query, onValueChange = { query = it; viewModel.setSearch(it) },
                     label = { Text("Buscar por nombre o ID") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth())
             }

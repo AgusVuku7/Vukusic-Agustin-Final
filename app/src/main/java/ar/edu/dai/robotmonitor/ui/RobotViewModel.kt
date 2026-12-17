@@ -114,6 +114,10 @@ class RobotViewModel(
 
     init {
         viewModelScope.launch { robots.robots.collect { stored.value = it } }
+        // Tras reiniciar el proceso: si ya hubo una flota válida guardada (aunque vacía), no es "nunca descargó".
+        viewModelScope.launch {
+            if (robots.hadValidSync()) fetch.update { it.copy(everSucceeded = true) }
+        }
         refresh() // carga inicial: una vez por ViewModel, no por recomposición
     }
 

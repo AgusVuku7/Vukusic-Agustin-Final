@@ -10,7 +10,7 @@ import ar.edu.dai.robotmonitor.remote.ApiClient
 /** Raíz de dependencias del proceso: un único cliente, una base y los repositorios. */
 class RobotApp : Application() {
     val robotRepository: RobotRepository by lazy {
-        RobotRepository(RobotDatabase.get(this), apiClient)
+        RobotRepository(this, RobotDatabase.get(this), apiClient)
     }
     val operatorRepository: OperatorRepository by lazy { OperatorRepository(apiClient) }
 

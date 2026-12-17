@@ -1,6 +1,9 @@
 package ar.edu.dai.robotmonitor.data
 
+import android.content.Context
 import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import ar.edu.dai.robotmonitor.domain.Robot
 import ar.edu.dai.robotmonitor.domain.RobotStatus
 import ar.edu.dai.robotmonitor.domain.RequestState
@@ -22,8 +25,14 @@ sealed interface RefreshResult {
 /** La respuesta llegó pero no cumple el contrato: se rechaza completa. */
 private class InvalidPayloadException(message: String) : Exception(message)
 
-class RobotRepository(private val db: RobotDatabase, private val client: ApiClient) {
+class RobotRepository(context: Context, private val db: RobotDatabase, private val client: ApiClient) {
+    // Guarda solo "hubo al menos una descarga válida": distingue flota vacía confirmada de nunca descargó
+    // sin cambiar el esquema de Room.
+    private val prefs = context.applicationContext.getSharedPreferences("fleet_sync", Context.MODE_PRIVATE)
     private val dao = db.robotDao()
+
+    /** true si alguna vez se guardó una flota válida (aunque haya sido vacía). */
+    suspend fun hadValidSync(): Boolean = withContext(Dispatchers.IO) { prefs.getBoolean(KEY_SYNCED, false) }
 
     /** Fuente de verdad observable: lo que hay guardado en Room. */
     val robots: Flow<List<Robot>> = dao.observarTodos().map { rows -> rows.map { it.toDomain() } }
@@ -38,6 +47,7 @@ class RobotRepository(private val db: RobotDatabase, private val client: ApiClie
             dao.eliminarTodos()
             dao.insertarTodos(validated)
         }
+        prefs.edit().putBoolean(KEY_SYNCED, true).apply() // después del commit: una falla nunca lo escribe
         RefreshResult.Success
     } catch (e: CancellationException) {
         throw e
@@ -87,6 +97,8 @@ class RobotRepository(private val db: RobotDatabase, private val client: ApiClie
     } catch (e: Exception) {
         RequestState.Unknown("Sin respuesta del gateway: no se sabe si se recibió")
     }
+
+    private companion object { const val KEY_SYNCED = "had_valid_sync" }
 
     private fun RobotEntity.toDomain() =
         Robot(id, name, sector, battery, RobotStatus.valueOf(status), updatedAt)
