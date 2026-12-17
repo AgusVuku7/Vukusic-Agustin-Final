@@ -15,6 +15,7 @@ Entorno de prueba: emulador `Medium_Phone_API_37.0`, build Debug con JDK 21, esc
 - **Vacía confirmada tras reiniciar:** Room vacío no distingue "vacío confirmado" de "nunca descargó". Se guarda en `SharedPreferences` el booleano "hubo al menos una descarga válida", escrito recién después del commit de la transacción (una falla nunca lo escribe), sin cambiar el esquema de Room. Con la tabla vacía y ese booleano, la pantalla muestra "flota vacía confirmada" aunque la consulta siguiente falle.
 
 ## Filtro reactivo (pedido 3)
+- **Búsqueda:** el texto del campo es estado local síncrono (`rememberSaveable`) que además notifica al ViewModel; con el valor leído de un flujo asíncrono el IME duplicaba la primera letra ("AAtlas").
 - **Cambio:** `FleetFilter.ALL/CRITICAL`; crítico = `status == ERROR || battery < 20`. Filtro y búsqueda viven en `SavedStateHandle` (sobreviven a rotación y a muerte de proceso). La lista visible se deriva con `combine(Room, estado de consulta, filtro, búsqueda)`: no hay copias de la lista guardadas aparte, así cambia al tocar el control y al llegar datos nuevos.
 - **Verificado:** NORMAL → R02, R03; LOW_BATTERY → 3; RECOVERED → R01, R02; THRESHOLD → solo R03 (R02 con 20% no es crítico).
 
