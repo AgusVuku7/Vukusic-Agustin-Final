@@ -7,12 +7,18 @@ import ar.edu.dai.robotmonitor.data.OperatorRepository
 import ar.edu.dai.robotmonitor.data.RefreshResult
 import ar.edu.dai.robotmonitor.data.RobotRepository
 import ar.edu.dai.robotmonitor.domain.FleetFilter
+import ar.edu.dai.robotmonitor.domain.RequestBlock
+import ar.edu.dai.robotmonitor.domain.RequestRules
+import ar.edu.dai.robotmonitor.domain.RequestState
 import ar.edu.dai.robotmonitor.domain.Robot
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -23,10 +29,19 @@ enum class FleetPhase { INITIAL_LOADING, EMPTY_CONFIRMED, ERROR_NO_DATA, CONTENT
 
 data class OperatorUi(val loading: Boolean = false, val message: String = "Sin consulta")
 
+/** Un robot tal como lo ve la pantalla: datos guardados + antigüedad actual + si puede solicitarse. */
+data class RobotItem(
+    val robot: Robot,
+    val ageSeconds: Long,
+    /** null = se puede solicitar. */
+    val block: RequestBlock?,
+    val request: RequestState?
+)
+
 data class RobotUiState(
     val phase: FleetPhase = FleetPhase.INITIAL_LOADING,
     /** Lista ya filtrada: derivada de Room + filtro + búsqueda, nunca una copia guardada aparte. */
-    val robots: List<Robot> = emptyList(),
+    val robots: List<RobotItem> = emptyList(),
     val totalCount: Int = 0,
     val criticalCount: Int = 0,
     val filter: FleetFilter = FleetFilter.ALL,
@@ -34,14 +49,14 @@ data class RobotUiState(
     val loading: Boolean = false,
     /** Aviso de la última consulta fallida; con datos guardados la lista sigue visible. */
     val refreshError: String? = null,
-    val operator: OperatorUi = OperatorUi(),
-    val result: String = "Sin solicitudes"
+    val operator: OperatorUi = OperatorUi()
 )
 
 class RobotViewModel(
     private val robots: RobotRepository,
     private val operators: OperatorRepository,
-    private val saved: SavedStateHandle
+    private val saved: SavedStateHandle,
+    private val clock: () -> Long = System::currentTimeMillis
 ) : ViewModel() {
 
     private data class FetchState(val everSucceeded: Boolean = false, val error: String? = null)
@@ -51,7 +66,9 @@ class RobotViewModel(
     private val fetch = MutableStateFlow(FetchState())
     private val loading = MutableStateFlow(false)
     private val operator = MutableStateFlow(OperatorUi())
-    private val result = MutableStateFlow("Sin solicitudes")
+
+    /** Estado de la última solicitud por robot. Vive en el ViewModel: no se reenvía ni se pierde al rotar. */
+    private val requests = MutableStateFlow<Map<String, RequestState>>(emptyMap())
 
     // Filtro y búsqueda viven en SavedStateHandle: sobreviven a rotación y a muerte del proceso.
     private val filter: StateFlow<FleetFilter> = saved.getStateFlow(KEY_FILTER, FleetFilter.ALL.name)
@@ -59,11 +76,19 @@ class RobotViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, FleetFilter.ALL)
     private val search: StateFlow<String> = saved.getStateFlow(KEY_SEARCH, "")
 
+    /** Reloj de 1 s mientras la pantalla está visible: la antigüedad y el botón no dependen de una recomposición casual. */
+    private val ticker: Flow<Long> = flow {
+        while (true) {
+            emit(clock())
+            delay(1_000)
+        }
+    }
+
     private val fleet = combine(stored, fetch, loading) { s, f, l -> Triple(s, f, l) }
     private val controls = combine(filter, search) { f, q -> f to q }
-    private val extras = combine(operator, result) { op, res -> op to res }
+    private val requestClock = combine(requests, ticker) { r, now -> r to now }
 
-    val state: StateFlow<RobotUiState> = combine(fleet, controls, extras) { (s, f, l), (flt, q), (op, res) ->
+    val state: StateFlow<RobotUiState> = combine(fleet, controls, operator, requestClock) { (s, f, l), (flt, q), op, (reqs, now) ->
         val phase = when {
             s == null -> FleetPhase.INITIAL_LOADING
             s.isNotEmpty() -> FleetPhase.CONTENT
@@ -75,8 +100,16 @@ class RobotViewModel(
         val visible = all.filter { robot ->
             (flt == FleetFilter.ALL || robot.isCritical) &&
                 (robot.name.contains(q, ignoreCase = true) || robot.id.contains(q, ignoreCase = true))
+        }.map { robot ->
+            val request = reqs[robot.id]
+            RobotItem(
+                robot = robot,
+                ageSeconds = robot.ageMs(now) / 1000L,
+                block = RequestRules.check(robot, now, inFlight = request is RequestState.InFlight),
+                request = request
+            )
         }
-        RobotUiState(phase, visible, all.size, all.count { it.isCritical }, flt, q, l, f.error, op, res)
+        RobotUiState(phase, visible, all.size, all.count { it.isCritical }, flt, q, l, f.error, op)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RobotUiState())
 
     init {
@@ -117,10 +150,24 @@ class RobotViewModel(
         }
     }
 
+    /**
+     * Procesa la acción "solicitar operación". La regla se evalúa acá con el dato guardado más reciente
+     * y la hora actual, no con lo que la pantalla creyó al dibujar el botón.
+     * Corre en el hilo principal: marcar "en curso" antes del launch hace que un segundo toque sea rechazado.
+     */
     fun solicitar(id: String) {
-        result.value = "Enviando solicitud..."
+        if (requests.value[id] is RequestState.InFlight) return // duplicado: se ignora, sigue el primero
+        val robot = stored.value?.firstOrNull { it.id == id }
+        val block = if (robot == null) RequestBlock.UNKNOWN_ROBOT
+        else RequestRules.check(robot, clock(), inFlight = false)
+        if (block != null) {
+            requests.update { it + (id to RequestState.Blocked(block)) }
+            return
+        }
+        requests.update { it + (id to RequestState.InFlight) }
         viewModelScope.launch {
-            result.value = robots.solicitar(id).toString()
+            val outcome = robots.solicitar(id)
+            requests.update { it + (id to outcome) }
         }
     }
 

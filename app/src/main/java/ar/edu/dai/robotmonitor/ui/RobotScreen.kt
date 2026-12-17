@@ -9,7 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ar.edu.dai.robotmonitor.domain.FleetFilter
-import ar.edu.dai.robotmonitor.domain.Robot
+import ar.edu.dai.robotmonitor.domain.RequestState
 
 /** Solo dibuja el estado y comunica acciones: no conoce Retrofit ni Room. */
 @Composable
@@ -56,7 +56,6 @@ fun RobotScreen(viewModel: RobotViewModel) {
                 Button(onClick = { viewModel.refresh() }, enabled = !state.loading,
                     modifier = Modifier.fillMaxWidth()) { Text("Actualizar") }
                 if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text("Resultado: ${state.result}", style = MaterialTheme.typography.bodyMedium)
             }
             state.refreshError?.let { error ->
                 item { Text(error, color = MaterialTheme.colorScheme.error) }
@@ -67,8 +66,8 @@ fun RobotScreen(viewModel: RobotViewModel) {
                 FleetPhase.ERROR_NO_DATA -> item { Text("Sin datos guardados: no se pudo obtener la flota.") }
                 FleetPhase.CONTENT -> {
                     item { Text("Robots: ${state.robots.size}", style = MaterialTheme.typography.titleMedium) }
-                    items(state.robots, key = { it.id }) { robot ->
-                        RobotCard(robot, onOperation = { viewModel.solicitar(robot.id) })
+                    items(state.robots, key = { it.robot.id }) { item ->
+                        RobotCard(item, onOperation = { viewModel.solicitar(item.robot.id) })
                     }
                 }
             }
@@ -77,7 +76,8 @@ fun RobotScreen(viewModel: RobotViewModel) {
 }
 
 @Composable
-private fun RobotCard(robot: Robot, onOperation: () -> Unit) {
+private fun RobotCard(item: RobotItem, onOperation: () -> Unit) {
+    val robot = item.robot
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("${robot.id} · ${robot.name}", style = MaterialTheme.typography.titleMedium)
@@ -86,8 +86,25 @@ private fun RobotCard(robot: Robot, onOperation: () -> Unit) {
                 if (robot.isCritical) " · CRÍTICO" else "")
             LinearProgressIndicator(progress = { (robot.battery / 100f).coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth())
-            Button(onClick = onOperation, modifier = Modifier.fillMaxWidth()) {
+            Text("Telemetría de hace ${item.ageSeconds} s", style = MaterialTheme.typography.bodySmall)
+            Button(onClick = onOperation, enabled = item.block == null, modifier = Modifier.fillMaxWidth()) {
                 Text("Solicitar operación")
+            }
+            // Motivo por el que no se puede solicitar (si hay una solicitud en curso ya se informa abajo).
+            if (item.block != null && item.request !is RequestState.InFlight) {
+                Text("No se puede solicitar: ${item.block.message}", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
+            }
+            item.request?.let { request ->
+                val (text, isError) = when (request) {
+                    RequestState.InFlight -> "Solicitud en curso..." to false
+                    is RequestState.Accepted -> "Aceptada por el gateway (no demuestra ejecución física)" to false
+                    is RequestState.Rejected -> "Rechazada explícitamente: ${request.detail}" to true
+                    is RequestState.Unknown -> "Resultado desconocido: ${request.detail}" to true
+                    is RequestState.Blocked -> "Solicitud no enviada: ${request.reason.message}" to true
+                }
+                Text(text, style = MaterialTheme.typography.bodyMedium,
+                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
             }
         }
     }
